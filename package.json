@@ -91,7 +91,7 @@
     "eslint": "10.16.0",
     "fast-check": "4.11.0",
     "installed-check": "11.0.0",
-    "knip": "6.49.0",
+    "knip": "6.52.0",
     "nano-staged": "1.0.2",
     "pkg-pr-new": "0.0.95",
     "playwright": "1.65.2",
