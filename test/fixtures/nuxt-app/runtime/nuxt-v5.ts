@@ -14,6 +14,9 @@ export const runtime: FixtureRuntime = {
   path: event => (event as WebEvent).url.pathname,
   requestHeaders: event => Object.fromEntries((event as WebEvent).req.headers),
   isHandled: () => false,
+  async viteNodeRunner() {
+    return undefined
+  },
   ssrSourceMaps() {
     const nitroApp = useNitroApp() as { ssrSourceMaps?: { getSourceMap: (file: string) => RawSourceMap | undefined } }
     const accessor = nitroApp.ssrSourceMaps

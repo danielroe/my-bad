@@ -5,7 +5,7 @@ import type { Buffer } from 'node:buffer'
  * the version fixture before each boot, so both cells run identical sources
  * against their own pinned toolchain.
  *
- * The nuxt 5 cells are opt-in because they boot a nightly: set
+ * The nuxt 5 cells are opt-in because they pin a prerelease: set
  * `MY_BAD_TEST_NUXT_V5=1` to run them. Cells whose nuxt version has no
  * `experimental.nitroViteEnvironment` resolver are skipped with a reason.
  */
@@ -30,6 +30,19 @@ interface Toolchain {
   nuxt: string
   vue: string
   nitroViteEnvironment: { supported: boolean, default: boolean }
+}
+
+interface OverlayState {
+  mode: string
+  startMinimized?: boolean
+  report?: ErrorReport
+}
+
+function overlayStates(html: string): OverlayState[] {
+  return [
+    ...html.matchAll(/<script type="application\/json">([\s\S]*?)<\/script>/g),
+  ]
+    .map(match => JSON.parse(match[1]!) as OverlayState)
 }
 
 const appDir = fileURLToPath(new URL('./fixtures/nuxt-app/', import.meta.url))
@@ -58,17 +71,29 @@ async function toolchain(version: 4 | 5): Promise<Toolchain> {
   const [nuxt, vue, schema] = await Promise.all([
     readFile(`${root}node_modules/nuxt/package.json`, 'utf8').then(raw => JSON.parse(raw).version as string),
     readFile(`${root}node_modules/vue/package.json`, 'utf8').then(raw => JSON.parse(raw).version as string),
-    import(`${root}node_modules/nuxt/schema.js`) as Promise<{ NuxtConfigSchema: { experimental: Record<string, { $resolve?: (value: unknown, get: (key: string) => unknown) => unknown }> } }>,
+    import(`${root}node_modules/nuxt/schema.js`) as Promise<{ NuxtConfigSchema?: { experimental: Record<string, { $resolve?: (value: unknown, get: (key: string) => unknown) => unknown }> } }>,
   ])
-  const resolver = schema.NuxtConfigSchema.experimental.nitroViteEnvironment
-  const resolved = await resolver?.$resolve?.(undefined, key => (key === 'builder'
-    ? 'vite'
-    : undefined))
+  const resolver = schema.NuxtConfigSchema?.experimental.nitroViteEnvironment
+  if (resolver) {
+    const resolved = await resolver.$resolve?.(undefined, key => (key === 'builder'
+      ? 'vite'
+      : undefined))
+    return {
+      root,
+      nuxt,
+      vue,
+      nitroViteEnvironment: { supported: true, default: resolved === true },
+    }
+  }
+  const config = await import(`${root}node_modules/nuxt/dist/config.mjs`)
+    .then(module => module as { resolveNuxtOptions?: (config: Record<string, unknown>) => { experimental?: { nitroViteEnvironment?: unknown } } })
+    .catch(() => undefined)
+  const resolved = config?.resolveNuxtOptions?.({ experimental: {} })?.experimental?.nitroViteEnvironment
   return {
     root,
     nuxt,
     vue,
-    nitroViteEnvironment: { supported: !!resolver, default: resolved === true },
+    nitroViteEnvironment: { supported: typeof resolved === 'boolean', default: resolved === true },
   }
 }
 
@@ -160,7 +185,14 @@ describe.each(cells)('nuxt v$version (nitroViteEnvironment: $nitroViteEnvironmen
       ...init,
       headers: { accept: 'application/json', ...init?.headers },
     })
-    return { status: response.status, report: await response.json() as ErrorReport }
+    if (response.headers.get('content-type')?.includes('application/json')) {
+      return { status: response.status, report: await response.json() as ErrorReport }
+    }
+    const report = overlayStates(await response.text()).find(state => state.report)?.report
+    if (!report) {
+      throw new Error(`expected a report from ${path}, got ${response.status} ${response.headers.get('content-type')}`)
+    }
+    return { status: response.status, report }
   }
 
   function frame(result: ErrorReport, suffix: string) {
@@ -256,7 +288,10 @@ describe.each(cells)('nuxt v$version (nitroViteEnvironment: $nitroViteEnvironmen
     expect(result.kind).toBe('error')
     expect(result.message).toBe('boom from boom page')
 
-    log(`[nuxt v${cell.version} nitroViteEnvironment=${cell.nitroViteEnvironment}] sourcemaps: ${JSON.stringify(sourcemapUsage(result))}\nraw stack:\n${result.rawStack}`)
+    const sourcemaps = cell.version === 5
+      ? 'nuxt built-in'
+      : JSON.stringify(sourcemapUsage(result))
+    log(`[nuxt v${cell.version} nitroViteEnvironment=${cell.nitroViteEnvironment}] sourcemaps: ${sourcemaps}\nraw stack:\n${result.rawStack ?? result.frames[0]?.raw}`)
 
     const composable = result.frames[0]!
     const source = await readFile(`${root}composables/useBoom.ts`, 'utf8')
@@ -274,7 +309,9 @@ describe.each(cells)('nuxt v$version (nitroViteEnvironment: $nitroViteEnvironmen
   it('does not map already-mapped frames a second time', async () => {
     const { report: result } = await report('/boom')
     const composable = result.frames[0]!
-    const raw = /composables[/\\]useBoom\.ts:(\d+):(\d+)/.exec(result.rawStack ?? '')
+    const raw = /composables[/\\]useBoom\.ts:(\d+):(\d+)/.exec(cell.version === 5
+      ? composable.raw ?? ''
+      : result.rawStack ?? '')
     const rawPosition = raw && {
       line: Number(raw[1]),
       column: Number(raw[2]),
@@ -282,7 +319,15 @@ describe.each(cells)('nuxt v$version (nitroViteEnvironment: $nitroViteEnvironmen
 
     expect([composable.line, composable.column]).toEqual([2, 9])
     expect(rawPosition).toBeTruthy()
-    expect(composable.compiled ?? rawPosition!).toMatchObject(rawPosition!)
+    if (cell.version === 4) {
+      expect(composable.compiled ?? rawPosition!).toMatchObject(rawPosition!)
+    }
+    else {
+      expect(rawPosition).toEqual({ line: 2, column: 9 })
+      expect(composable.compiled).toMatchObject({ file: `${root}composables/useBoom.ts` })
+      expect(composable.compiled!.line).toBeGreaterThan(composable.line!)
+      expect(composable.compiled!.snippet!.lines[composable.compiled!.line! - composable.compiled!.snippet!.start]).toContain('throw new Error')
+    }
 
     const page = frame(result, 'pages/boom.vue')!
     expect(page.compiled?.line ?? page.line!).toBeGreaterThanOrEqual(page.line!)
@@ -306,7 +351,18 @@ describe.each(cells)('nuxt v$version (nitroViteEnvironment: $nitroViteEnvironmen
     const { report: result } = await report('/boom')
     const sections = Object.fromEntries(result.sections.map(section => [section.id, section.content]))
     expect(sections.request).toMatchObject({ method: 'GET', url: '/boom' })
-    expect(sections.env).toMatchObject({ nuxt: nuxtVersion, vue: vueVersion })
+    if (cell.version === 5) {
+      expect(sections.env).toMatchObject({
+        'runtime': expect.stringContaining('node'),
+        'my-bad': expect.any(String),
+      })
+      const { report: routeReport } = await report('/api/boom')
+      const routeSections = Object.fromEntries(routeReport.sections.map(section => [section.id, section.content]))
+      expect(routeSections.env).toMatchObject({ nuxt: nuxtVersion, vue: vueVersion })
+    }
+    else {
+      expect(sections.env).toMatchObject({ nuxt: nuxtVersion, vue: vueVersion })
+    }
   })
 
   it('renders error.vue with the overlay injected', async () => {
@@ -314,15 +370,17 @@ describe.each(cells)('nuxt v$version (nitroViteEnvironment: $nitroViteEnvironmen
       headers: { accept: 'text/html' },
     })
     const html = await response.text()
+    const tag = cell.version === 5
+      ? 'nuxt-error-overlay'
+      : 'my-bad-overlay'
     expect(response.status).toBe(500)
     expect(html).toContain('fixture error page')
-    expect(html).toContain('<my-bad-overlay></my-bad-overlay>')
+    expect(html).toContain(`<${tag}></${tag}>`)
 
-    const state = /<script type="application\/json">(.+?)<\/script>\s*<script>/s.exec(html)![1]!
-    const parsed = JSON.parse(state) as { mode: string, startMinimized?: boolean, report: ErrorReport }
+    const parsed = overlayStates(html).find(state => state.report)!
     expect(parsed.mode).toBe('overlay')
-    expect(parsed.startMinimized).toBe(false)
-    expect(frame(parsed.report, 'pages/boom.vue')!.file).toBe(`${root}pages/boom.vue`)
+    expect(parsed.startMinimized).toBe(cell.version === 5)
+    expect(frame(parsed.report!, 'pages/boom.vue')!.file).toBe(`${root}pages/boom.vue`)
   })
 
   it('reports server route errors with mapped nitro frames', async () => {
@@ -367,11 +425,18 @@ describe.each(cells)('nuxt v$version (nitroViteEnvironment: $nitroViteEnvironmen
     try {
       const page = await browser.newPage()
       await page.goto(`${url}/boom`, { waitUntil: 'load' })
-      const overlay = page.locator('my-bad-overlay')
+      const overlay = page.locator(cell.version === 5
+        ? 'nuxt-error-overlay'
+        : 'my-bad-overlay')
       const chrome = overlay.locator('[data-overlay]')
       await expect.poll(() => overlay.locator('[data-message]').first().textContent()).toBe('boom from boom page')
       await expect.poll(() => overlay.locator('[data-loc]').first().textContent()).toContain('composables/useBoom.ts:2:9')
-      expect(await chrome.evaluate(node => node.hasAttribute('data-minimized'))).toBe(false)
+      expect(await chrome.evaluate(node => node.hasAttribute('data-minimized'))).toBe(cell.version === 5)
+      if (cell.version === 5) {
+        await expect.poll(() => page.getByText('fixture error page').isVisible()).toBe(true)
+        await overlay.locator('[data-action="expand"]').click()
+        await expect.poll(() => chrome.evaluate(node => node.hasAttribute('data-minimized'))).toBe(false)
+      }
 
       await overlay.locator('[data-preview] [data-action="minimize"]').click()
       await expect.poll(() => chrome.evaluate(node => node.hasAttribute('data-minimized'))).toBe(true)

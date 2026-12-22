@@ -71,16 +71,9 @@ function viteEnvironmentSourceMaps(): SourceMapAccessor | undefined {
   }
 }
 
-interface ViteNodeModuleCache {
-  getSourceMap: (id: string) => unknown
-  get?: (id: string) => { code?: string } | undefined
-}
-
 /** The vite-node runner's module cache, absent once Nitro runs as a Vite environment. */
 async function viteNodeSourceMaps(): Promise<SourceMapAccessor | undefined> {
-  const runner = await import('#internal/nuxt/vite-node-runner.mjs')
-    .then(module => module.default as { moduleCache?: ViteNodeModuleCache })
-    .catch(() => undefined)
+  const runner = await runtime.viteNodeRunner()
   const cache = runner?.moduleCache
   if (typeof cache?.getSourceMap !== 'function') {
     return
@@ -122,9 +115,7 @@ function createSourceMapLoaders(): { loaders: SourceLoader[], usage: SourceMapUs
     loaders: [
       sourceMapLoader({
         async getCode(file) {
-          const runner = await import('#internal/nuxt/vite-node-runner.mjs')
-            .then(module => module.default as { moduleCache?: ViteNodeModuleCache })
-            .catch(() => undefined)
+          const runner = await runtime.viteNodeRunner()
           const fromViteNode = runner?.moduleCache?.get?.(file)?.code
           if (typeof fromViteNode === 'string') {
             return fromViteNode

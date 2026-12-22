@@ -1,6 +1,6 @@
 import type { H3Event } from 'h3'
 import type { RawSourceMap } from 'my-bad'
-import type { FixtureRuntime } from './types'
+import type { FixtureRuntime, ViteNodeModuleCache } from './types'
 import { createError, defineEventHandler, getRequestHeaders, send, setResponseHeaders, setResponseStatus } from 'h3'
 import { useNitroApp, useRuntimeConfig } from 'nitropack/runtime'
 import { errorPageURL } from './url'
@@ -9,6 +9,11 @@ export const runtime: FixtureRuntime = {
   path: event => (event as H3Event).path,
   requestHeaders: event => getRequestHeaders(event as H3Event) as Record<string, string>,
   isHandled: event => (event as H3Event).handled,
+  async viteNodeRunner() {
+    return import('#internal/nuxt/vite-node-runner.mjs')
+      .then(module => module.default as { moduleCache?: ViteNodeModuleCache })
+      .catch(() => undefined)
+  },
   ssrSourceMaps() {
     const nitroApp = useNitroApp() as { ssrSourceMaps?: { getSourceMap: (file: string) => RawSourceMap | undefined } }
     const accessor = nitroApp.ssrSourceMaps
