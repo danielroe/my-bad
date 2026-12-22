@@ -13,7 +13,7 @@ export default defineConfig({
   ],
   dts: { generator: 'oxc' },
   exports: {
-    devExports: true,
+    devExports: 'development',
     customExports(exports) {
       delete exports['./client.js']
       delete exports['./client.css']

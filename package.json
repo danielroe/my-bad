@@ -19,12 +19,30 @@
   "repository": "danielroe/my-bad",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts",
-    "./channel": "./src/channel/index.ts",
-    "./presets": "./src/presets/index.ts",
-    "./sinks": "./src/sinks/index.ts",
-    "./vite": "./src/vite/index.ts",
-    "./vite/client": "./src/vite/client.ts",
+    ".": {
+      "development": "./src/index.ts",
+      "default": "./dist/index.mjs"
+    },
+    "./channel": {
+      "development": "./src/channel/index.ts",
+      "default": "./dist/channel/index.mjs"
+    },
+    "./presets": {
+      "development": "./src/presets/index.ts",
+      "default": "./dist/presets/index.mjs"
+    },
+    "./sinks": {
+      "development": "./src/sinks/index.ts",
+      "default": "./dist/sinks/index.mjs"
+    },
+    "./vite": {
+      "development": "./src/vite/index.ts",
+      "default": "./dist/vite/index.mjs"
+    },
+    "./vite/client": {
+      "development": "./src/vite/client.ts",
+      "default": "./dist/vite/client.mjs"
+    },
     "./package.json": "./package.json"
   },
   "types": "./dist/index.d.mts",
