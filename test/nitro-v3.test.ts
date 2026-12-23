@@ -1,11 +1,15 @@
+import type { ChildProcess } from 'node:child_process'
 import type { ErrorReport } from '../src/types'
+import { spawn } from 'node:child_process'
+import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { clientAssets } from '../src'
 
 const root = fileURLToPath(new URL('./fixtures/nitro-v3/', import.meta.url)).replace(/\/$/, '')
 
 interface NitroBuilder {
-  createNitro: (options: { rootDir: string, dev: boolean, logLevel: number }) => Promise<unknown>
+  createNitro: (options: { rootDir: string, dev: boolean, logLevel: number, buildDir?: string }) => Promise<{ close: () => Promise<void> }>
   createDevServer: (nitro: unknown) => { listen: (options: { port: number, hostname: string }) => { url?: string }, close: () => Promise<void> }
   prepare: (nitro: unknown) => Promise<void>
   build: (nitro: unknown) => Promise<void>
@@ -134,5 +138,71 @@ describe('nitro v3 dev server', () => {
     const payload = JSON.parse(rest.join('\n').replace(/^data: /, ''))
     expect(payload.current.id).toBe(json.id)
     expect(payload.history.map((entry: { id: string }) => entry.id)).toContain(json.id)
+  })
+})
+
+describe('nitro v3 production build', () => {
+  let server: ChildProcess
+  let url: string
+
+  beforeAll(async () => {
+    const nitro = await createNitro({
+      rootDir: root,
+      dev: false,
+      logLevel: 0,
+      buildDir: `${root}/node_modules/.nitro-build`,
+    })
+    await prepare(nitro)
+    await build(nitro)
+    await nitro.close()
+    server = spawn(process.execPath, [`${root}/.output/server/index.mjs`], {
+      // srvx does not log the URL it listens on when `TEST` is set.
+      env: {
+        ...process.env,
+        TEST: undefined,
+        NODE_ENV: 'production',
+        PORT: '0',
+        HOST: '127.0.0.1',
+      },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+    url = await new Promise<string>((resolve, reject) => {
+      let output = ''
+      server.stdout!.on('data', (chunk) => {
+        output += chunk
+        const listening = /http:\/\/127\.0\.0\.1:\d+/.exec(output)
+        if (listening) {
+          resolve(listening[0])
+        }
+      })
+      server.once('error', reject)
+      server.once('exit', code => reject(new Error(`server exited with code ${code}: ${output}`)))
+    })
+  }, 120_000)
+
+  afterAll(() => {
+    server?.kill()
+  })
+
+  it('renders an html page with the client assets inlined', async () => {
+    const res = await fetch(`${url}/boom`, {
+      headers: { accept: 'text/html' },
+    })
+    const html = await res.text()
+    expect(res.status).toBe(500)
+    expect(res.headers.get('content-type')).toContain('text/html')
+    expect(html).toContain('Exploded while handling boom')
+    expect(html.includes(clientAssets.script), 'inlines the client script').toBe(true)
+    expect(html.includes(clientAssets.styles), 'inlines the stylesheet').toBe(true)
+  })
+
+  it.each([
+    ['client.js', clientAssets.script],
+    ['client.css', clientAssets.styles],
+    ['badge.js', clientAssets.badge],
+  ])('serves %s from the channel', async (file, source) => {
+    const res = await fetch(`${url}/__my-bad/${file}`)
+    expect(res.status).toBe(200)
+    expect(await res.text() === source).toBe(true)
   })
 })
