@@ -7,23 +7,15 @@ const root = fileURLToPath(new URL('../src/render/html/', import.meta.url))
 const VIRTUAL_ID = 'virtual:my-bad-client'
 const BADGE_STYLES_ID = 'virtual:my-bad-badge-styles'
 
-export interface ClientPluginOptions {
-  /**
-   * Write the client bundles and stylesheet as `client.js` / `client.css` /
-   * `badge.js` / `devtools.js` next to the output and read them on first use, instead of
-   * embedding them as string literals that every importer must parse.
-   * Default `false`.
-   */
-  emit?: boolean
-}
-
 /**
  * Bundles `src/render/html/client/main.ts` and `client/badge.ts` into
  * self-contained IIFEs, and `client/devtools.ts` into an ES module, and exposes
  * them (and the stylesheet) through `getClientScript` / `getClientStyles` /
  * `getBadgeScript` / `getDevToolsScript` exports of `virtual:my-bad-client`.
+ * They are embedded as strings, so bundling the library needs no extra files,
+ * and each is a separate export, so unused ones are tree-shaken.
  */
-export function clientPlugin(options: ClientPluginOptions = {}) {
+export function clientPlugin() {
   return {
     name: 'my-bad:client',
     resolveId(id: string) {
@@ -31,7 +23,7 @@ export function clientPlugin(options: ClientPluginOptions = {}) {
         ? `\0${VIRTUAL_ID}`
         : undefined
     },
-    async load(this: { emitFile: (file: { type: 'asset', fileName: string, source: string }) => unknown }, id: string) {
+    async load(id: string) {
       if (id !== `\0${VIRTUAL_ID}`) {
         return
       }
@@ -42,20 +34,12 @@ export function clientPlugin(options: ClientPluginOptions = {}) {
         bundleClient('devtools.ts', '', 'esm'),
       ])
       const assets = {
-        getClientScript: ['client.js', script],
-        getClientStyles: ['client.css', styles],
-        getBadgeScript: ['badge.js', badge],
-        getDevToolsScript: ['devtools.js', devtools],
+        getClientScript: script,
+        getClientStyles: styles,
+        getBadgeScript: badge,
+        getDevToolsScript: devtools,
       }
-      if (!options.emit) {
-        return Object.entries(assets).map(([name, [, source]]) => `export const ${name} = () => ${JSON.stringify(source)}\n`).join('')
-      }
-      const lines = [`import { readFileSync } from 'node:fs'`]
-      for (const [name, [fileName, source]] of Object.entries(assets)) {
-        this.emitFile({ type: 'asset', fileName: fileName!, source: source! })
-        lines.push(`let ${name}Cache`, `export const ${name} = () => ${name}Cache ??= readFileSync(new URL('./${fileName}', import.meta.url), 'utf8')`)
-      }
-      return `${lines.join('\n')}\n`
+      return Object.entries(assets).map(([name, source]) => `export const ${name} = () => ${JSON.stringify(source)}\n`).join('')
     },
   }
 }

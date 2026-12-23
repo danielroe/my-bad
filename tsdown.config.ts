@@ -14,11 +14,6 @@ export default defineConfig({
   dts: { generator: 'oxc' },
   exports: {
     devExports: 'development',
-    customExports(exports) {
-      delete exports['./client.js']
-      delete exports['./client.css']
-      return exports
-    },
   },
   deps: {
     neverBundle: ['tiny-open'],
@@ -27,6 +22,6 @@ export default defineConfig({
     __MY_BAD_VERSION__: JSON.stringify(pkg.version),
   },
   plugins: [
-    clientPlugin({ emit: true }),
+    clientPlugin(),
   ],
 })
