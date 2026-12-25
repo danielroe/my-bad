@@ -9,6 +9,6 @@
     "vite": "^8.2.2"
   },
   "devDependencies": {
-    "@vitejs/devtools": "0.8.3"
+    "@vitejs/devtools": "0.9.2"
   }
 }
