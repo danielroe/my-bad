@@ -10,7 +10,7 @@
     },
     "packageManager": {
       "name": "pnpm",
-      "version": "12.29.0",
+      "version": "12.31.0",
       "onFail": "download"
     }
   },
@@ -107,15 +107,15 @@
     "axe-core": "4.14.1",
     "consola": "3.4.2",
     "eslint": "10.17.0",
-    "fast-check": "4.11.0",
+    "fast-check": "4.11.1",
     "installed-check": "11.0.0",
     "knip": "6.56.0",
     "nano-staged": "1.0.2",
-    "pkg-pr-new": "0.0.95",
-    "playwright": "1.66.0",
-    "rolldown": "1.5.0",
+    "pkg-pr-new": "0.0.96",
+    "playwright": "1.66.1",
+    "rolldown": "1.6.0",
     "simple-git-hooks": "2.14.0",
-    "tsdown": "0.23.10",
+    "tsdown": "0.23.12",
     "typescript": "6.0.3",
     "vite": "8.3.8",
     "vitest": "5.1.2"
